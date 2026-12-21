@@ -6,12 +6,12 @@
   "automerge": false,
   "packageRules": [
     {
-      "description": "Updates to the parent dependencies should trigger a new patch release",
+      "description": "Updates to the parent dependencies should trigger a new patch release; the scope is derived from the resolved type so grouped updates mixing runtime and test dependencies stay core-deps",
       "matchFileNames": [
         "pom.xml"
       ],
       "semanticCommitType": "chore",
-      "semanticCommitScope": "core-deps"
+      "semanticCommitScope": "{{#if (equals semanticCommitType 'chore')}}core-deps{{else}}deps{{/if}}"
     },
     {
       "description": "Updates to the dependencies under the build settings element should not trigger any release",
@@ -21,8 +21,7 @@
       "matchDepTypes": [
         "build"
       ],
-      "semanticCommitType": "build",
-      "semanticCommitScope": "deps"
+      "semanticCommitType": "build"
     },
     {
       "description": "Updates to the dependencies with scope 'test' should be tagged as 'test(deps)'",
@@ -32,8 +31,7 @@
       "matchDepTypes": [
         "test"
       ],
-      "semanticCommitType": "test",
-      "semanticCommitScope": "deps"
+      "semanticCommitType": "test"
     },
     {
       "description": "The JUnit BOM is imported in dependencyManagement, so Renovate gives it depType 'import' instead of 'test'; tag it as 'test(deps)' anyway",
@@ -43,8 +41,7 @@
       "matchPackageNames": [
         "/^org\\.junit(\\.|:)/"
       ],
-      "semanticCommitType": "test",
-      "semanticCommitScope": "deps"
+      "semanticCommitType": "test"
     }
   ]
 }
