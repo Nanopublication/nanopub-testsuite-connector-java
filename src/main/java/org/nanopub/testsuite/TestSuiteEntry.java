@@ -26,7 +26,7 @@ public class TestSuiteEntry {
      * @param name         The name of the test case, typically derived from the file name.
      * @param path         The file path to the test case resource.
      * @param category     The category of the test case, such as "valid" or "invalid".
-     * @param subfolder    The subfolder within the category, such as "plain", "signed", etc.
+     * @param subfolder    The subfolder within the category, such as "plain", "signed", etc., or null if the category has none.
      * @param nanopubUri   The URI of the nanopublication.
      * @param artifactCode The artifact code associated with the nanopublication.
      */
@@ -60,7 +60,9 @@ public class TestSuiteEntry {
     /**
      * Gets the subfolder of the test case.
      *
-     * @return The subfolder of the test case.
+     * @return The subfolder of the test case, or null for the categories that have none:
+     * {@link TestSuiteCategory#COMPLIANT}, {@link TestSuiteCategory#NONCOMPLIANT} and
+     * {@link TestSuiteCategory#TEMPLATE_NANOPUB}.
      */
     public TestSuiteSubfolder getSubfolder() {
         return subfolder;
