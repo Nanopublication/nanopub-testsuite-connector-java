@@ -80,6 +80,45 @@ suite.getTransformCases("rsa-key1").forEach(tc ->
 );
 ```
 
+Check the template cases. A case may only retrieve the nanopublications of the
+testsuite's `templates/nanopubs` folder, which `getTemplateNanopub` looks up by
+URI or artifact code:
+
+```java
+NanopubTestSuite suite = NanopubTestSuite.getLatest();
+
+// Retrieves a template: empty for a nanopublication that the case cannot retrieve.
+Optional<TestSuiteEntry> template = suite.getTemplateNanopub(
+        "https://w3id.org/np/RAW5LMj4XravAwKg0O-ZZAYaYixVCWFkvxq5ds-Be4hEE");
+
+suite.getCompliant().forEach(e -> System.out.println("must comply: " + e.getName()));
+suite.getNoncompliant().forEach(e -> System.out.println("must not comply: " + e.getName()));
+```
+
+Read the query cases, each of which is a JSON file:
+
+```java
+for (QueryTestCase queryCase : suite.getQueryCases()) {
+    String json = queryCase.readText();
+    System.out.println(queryCase.getName() + ": " + json.length() + " characters");
+}
+```
+
+Use a local copy of the testsuite, such as a checkout with cases that are not on
+the main branch yet. Nothing is downloaded:
+
+```java
+NanopubTestSuite local = NanopubTestSuite.fromDirectory(Path.of("/path/to/nanopub-testsuite"));
+```
+
+To make `getLatest()` use a local copy without changing any code, set the system
+property `nanopub.testsuite.dir` or the environment variable
+`NANOPUB_TESTSUITE_DIR`:
+
+```
+mvn test -Dnanopub.testsuite.dir=/path/to/nanopub-testsuite
+```
+
 ## API overview
 
 - `NanopubTestSuite.getLatest()` — returns an instance tracking the `main` branch.
@@ -92,10 +131,17 @@ suite.getTransformCases("rsa-key1").forEach(tc ->
 - `getSigningKey(String keyName)` — returns a `SigningKeyPair` exposing streams (`openPrivateKey()`, `openPublicKey()`) and `File` references (`getPrivateKeyFile()`, `getPublicKeyFile()`) to the key files.
 - `getByArtifactCode(ArtifactCode)` — all entries for a Trusty URI artifact code (a `List`, since one code may appear in multiple categories).
 - `getByArtifactCode(ArtifactCode, TestSuiteCategory)` — the first matching entry in that category, as an `Optional`.
+- `getByArtifactCode(String)`, `getByArtifactCode(String, TestSuiteCategory)` — the same lookups for an artifact code given as a string.
 - `getByNanopubUri(String)` — all entries sharing a full nanopub URI (a `List`).
 - `getByNanopubUri(String, TestSuiteCategory)` — the first matching entry in that category, as an `Optional`.
 - `getTransformProfile()` — the transform `profile.yaml` `File` describing the expected transformations.
-- `getVersion()` / `isLatest()` — the version string this instance tracks, and whether it is `main` rather than a pinned commit.
+- `getCompliant()`, `getNoncompliant()` — the nanopublications that comply, or do not comply, with the templates they name (`templates/compliant`, `templates/noncompliant`). Their entries have no subfolder.
+- `getTemplateNanopubs()` — the nanopublications a template case can retrieve (`templates/nanopubs`): templates, and what templates take possible values from.
+- `getTemplateNanopub(String uriOrArtifactCode)` — one of them, by its URI, an IRI within it, or its artifact code, as an `Optional`.
+- `getQueryCases()` — the `QueryTestCase` instances of the `queries` folder, each exposing its name and its JSON (`readText()`, `openStream()`, `toFile()`).
+- `getQueryCase(String name)` — a query case by its name, as an `Optional`.
+- `NanopubTestSuite.fromDirectory(Path)` — an instance over a local copy of the testsuite.
+- `getVersion()` / `isLatest()` — the version string this instance tracks (`main`, a commit SHA, or the path of a local directory), and whether it is `main`.
 
 ## Notes & troubleshooting
 

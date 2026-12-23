@@ -14,6 +14,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.eclipse.rdf4j.model.IRI;
@@ -45,10 +47,70 @@ public class NanopubTestSuite {
     private final static Logger logger = LoggerFactory.getLogger(NanopubTestSuite.class);
 
     /**
+     * The system property that names a local copy of the testsuite to use in place of
+     * the latest version.
+     */
+    public static final String LOCAL_DIRECTORY_PROPERTY = "nanopub.testsuite.dir";
+
+    /**
+     * The environment variable that names a local copy of the testsuite to use in place
+     * of the latest version, if {@link #LOCAL_DIRECTORY_PROPERTY} is not set.
+     */
+    public static final String LOCAL_DIRECTORY_ENV = "NANOPUB_TESTSUITE_DIR";
+
+    private static final Pattern ARTIFACT_CODE = Pattern.compile("RA[A-Za-z0-9_-]{43}");
+
+    /**
      * Uses the latest version of the testsuite (main branch).
+     * <p>
+     * If the system property {@value #LOCAL_DIRECTORY_PROPERTY} or the environment
+     * variable {@value #LOCAL_DIRECTORY_ENV} names a directory, that local copy of the
+     * testsuite is used instead and nothing is downloaded. This is how test cases can be
+     * tried out before they are on the main branch, and how tests run without a
+     * connection.
      */
     public static NanopubTestSuite getLatest() {
+        String localDirectory = getLocalDirectory(System.getProperty(LOCAL_DIRECTORY_PROPERTY), System.getenv(LOCAL_DIRECTORY_ENV));
+        if (localDirectory != null) {
+            return fromDirectory(Path.of(localDirectory));
+        }
         return instances.computeIfAbsent("main", NanopubTestSuite::new);
+    }
+
+    /**
+     * The local directory to use out of what the system property and the environment
+     * variable give, or null if neither names one. Package-private so that the choice can
+     * be tested without changing the environment of the JVM.
+     */
+    static String getLocalDirectory(String property, String env) {
+        if (property != null && !property.isBlank()) {
+            return property;
+        }
+        if (env != null && !env.isBlank()) {
+            return env;
+        }
+        return null;
+    }
+
+    /**
+     * Uses a local copy of the testsuite, such as a checkout of its repository. Nothing
+     * is downloaded, and the directory is left as it is on JVM exit. The directory is
+     * indexed once per JVM lifetime.
+     *
+     * @param directory the root directory of the testsuite, which holds its
+     *                  {@code valid}, {@code invalid} and other folders
+     * @return the testsuite over that directory
+     * @throws IllegalArgumentException if it is not a directory
+     */
+    public static NanopubTestSuite fromDirectory(Path directory) {
+        if (directory == null || !Files.isDirectory(directory)) {
+            throw new IllegalArgumentException("Not a directory: " + directory);
+        }
+        Path root = directory.toAbsolutePath().normalize();
+        return instances.computeIfAbsent("dir:" + root, key -> {
+            logger.info("Using the local testsuite at {}", root);
+            return new NanopubTestSuite(root.toString(), root);
+        });
     }
 
     /**
@@ -67,6 +129,10 @@ public class NanopubTestSuite {
     private final List<TestSuiteEntry> valid = new ArrayList<>();
     private final List<TestSuiteEntry> invalid = new ArrayList<>();
     private final List<TransformTestCase> transformCases = new ArrayList<>();
+    private final List<TestSuiteEntry> compliant = new ArrayList<>();
+    private final List<TestSuiteEntry> noncompliant = new ArrayList<>();
+    private final List<TestSuiteEntry> templateNanopubs = new ArrayList<>();
+    private final List<QueryTestCase> queryCases = new ArrayList<>();
     private final Map<ArtifactCode, List<TestSuiteEntry>> byArtifactCode = new HashMap<>();
     private final Map<String, List<TestSuiteEntry>> byNanopubUri = new HashMap<>();
 
@@ -91,6 +157,25 @@ public class NanopubTestSuite {
             loadEntries(root.resolve("invalid").resolve(sub.name().toLowerCase()), TestSuiteCategory.INVALID, sub, invalid);
         }
         loadTransformCases();
+        Path templates = root.resolve("templates");
+        loadEntries(templates.resolve("compliant"), TestSuiteCategory.COMPLIANT, null, compliant);
+        loadEntries(templates.resolve("noncompliant"), TestSuiteCategory.NONCOMPLIANT, null, noncompliant);
+        loadEntries(templates.resolve("nanopubs"), TestSuiteCategory.TEMPLATE_NANOPUB, null, templateNanopubs);
+        loadQueryCases();
+    }
+
+    private void loadQueryCases() {
+        Path dir = root.resolve("queries");
+        if (!Files.exists(dir)) {
+            return;
+        }
+        try (Stream<Path> paths = Files.list(dir)) {
+            paths.filter(p -> p.getFileName().toString().endsWith(QueryTestCase.EXTENSION))
+                    .sorted()
+                    .forEach(p -> queryCases.add(new QueryTestCase(p)));
+        } catch (IOException e) {
+            throw new RuntimeException("Failed to list: " + dir, e);
+        }
     }
 
     private void loadEntries(Path dir, TestSuiteCategory cat, TestSuiteSubfolder sub, List<TestSuiteEntry> target) {
@@ -196,6 +281,71 @@ public class NanopubTestSuite {
     }
 
     /**
+     * The nanopublications that comply with the templates they name (folder
+     * {@code templates/compliant}). The templates are among
+     * {@link #getTemplateNanopubs()}.
+     */
+    public List<TestSuiteEntry> getCompliant() {
+        return Collections.unmodifiableList(compliant);
+    }
+
+    /**
+     * The nanopublications that do not comply with the templates they name (folder
+     * {@code templates/noncompliant}).
+     */
+    public List<TestSuiteEntry> getNoncompliant() {
+        return Collections.unmodifiableList(noncompliant);
+    }
+
+    /**
+     * The nanopublications that can be retrieved when a template case is checked (folder
+     * {@code templates/nanopubs}): the templates, and the nanopublications that templates
+     * take possible values from. A nanopublication that is not among them is to be
+     * treated as one that cannot be retrieved.
+     */
+    public List<TestSuiteEntry> getTemplateNanopubs() {
+        return Collections.unmodifiableList(templateNanopubs);
+    }
+
+    /**
+     * Looks up one of {@link #getTemplateNanopubs()}, the way a template case retrieves a
+     * nanopublication.
+     *
+     * @param uriOrArtifactCode the URI of the nanopublication, an IRI within it (a
+     *                          template can be referred to by a node of its own), or its
+     *                          artifact code
+     * @return the entry, or empty if the nanopublication is not among them
+     */
+    public Optional<TestSuiteEntry> getTemplateNanopub(String uriOrArtifactCode) {
+        if (uriOrArtifactCode == null) {
+            return Optional.empty();
+        }
+        Optional<TestSuiteEntry> byUri = getByNanopubUri(uriOrArtifactCode, TestSuiteCategory.TEMPLATE_NANOPUB);
+        if (byUri.isPresent()) {
+            return byUri;
+        }
+        Matcher m = ARTIFACT_CODE.matcher(uriOrArtifactCode);
+        if (!m.find()) {
+            return Optional.empty();
+        }
+        return getByArtifactCode(ArtifactCode.of(m.group()), TestSuiteCategory.TEMPLATE_NANOPUB);
+    }
+
+    /**
+     * The cases for query templates (folder {@code queries}), sorted by name.
+     */
+    public List<QueryTestCase> getQueryCases() {
+        return Collections.unmodifiableList(queryCases);
+    }
+
+    /**
+     * Looks up a query case by its name, which is its file name without the extension.
+     */
+    public Optional<QueryTestCase> getQueryCase(String name) {
+        return queryCases.stream().filter(c -> c.getName().equals(name)).findFirst();
+    }
+
+    /**
      * Look up any indexed entry by its artifact code.
      */
     public List<TestSuiteEntry> getByArtifactCode(ArtifactCode artifactCode) {
@@ -206,6 +356,44 @@ public class NanopubTestSuite {
         return getByArtifactCode(artifactCode).stream()
                 .filter(e -> e.getCategory() == category)
                 .findFirst();
+    }
+
+    /**
+     * Look up any indexed entry by its artifact code, given as a string.
+     *
+     * @param artifactCode the artifact code, such as {@code RA...}
+     * @return the entries for that artifact code, which is none if the string is not an
+     * artifact code
+     */
+    public List<TestSuiteEntry> getByArtifactCode(String artifactCode) {
+        ArtifactCode code = toArtifactCode(artifactCode);
+        return code == null ? Collections.emptyList() : getByArtifactCode(code);
+    }
+
+    /**
+     * Look up a single entry by its artifact code, given as a string, filtered to a
+     * specific category.
+     *
+     * @param artifactCode the artifact code, such as {@code RA...}
+     * @param category     the category of the entry
+     * @return the first entry for that artifact code in that category, if there is one
+     */
+    public Optional<TestSuiteEntry> getByArtifactCode(String artifactCode, TestSuiteCategory category) {
+        return getByArtifactCode(artifactCode).stream()
+                .filter(e -> e.getCategory() == category)
+                .findFirst();
+    }
+
+    // The artifact code a string stands for, or null if it stands for none.
+    private static ArtifactCode toArtifactCode(String artifactCode) {
+        if (artifactCode == null) {
+            return null;
+        }
+        try {
+            return ArtifactCode.of(artifactCode);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /**
@@ -242,7 +430,8 @@ public class NanopubTestSuite {
     }
 
     /**
-     * Returns the version string this instance was created with.
+     * Returns the version string this instance was created with: {@code main}, a commit
+     * SHA, or the path of the local directory.
      */
     public String getVersion() {
         return version;
